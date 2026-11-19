@@ -21,8 +21,10 @@ import { AuthType } from '../common/interfaces';
 export interface ManualConnectionDto {
   provider: string;
   displayName?: string;
-  token: string;
-  externalAccountId: string;
+  name?: string;
+  token?: string;
+  credentials?: Record<string, any>;
+  externalAccountId?: string;
   externalDisplayName?: string;
   metadata?: Record<string, any>;
 }
@@ -67,7 +69,7 @@ export class ConnectionController {
   }
 
   /**
-   * Connect an app manually using a Token or API Key (e.g. Discord Bot Token).
+   * Connect an app manually using a Token or API Key (e.g. GitHub PAT, Discord Bot Token).
    */
   @Post('manual')
   async createManualConnection(
@@ -76,18 +78,54 @@ export class ConnectionController {
   ) {
     const userId = this.getUserId(headers, body);
 
-    if (!body.provider || !body.token || !body.externalAccountId) {
-      throw new BadRequestException("Fields 'provider', 'token', and 'externalAccountId' are required");
+    const providerKey = body.provider?.toLowerCase();
+    const token =
+      body.token ||
+      body.credentials?.accessToken ||
+      body.credentials?.token ||
+      body.credentials?.apiKey;
+
+    if (!providerKey || !token) {
+      throw new BadRequestException("Fields 'provider' and 'token' are required");
     }
+
+    let externalAccountId = body.externalAccountId;
+    let externalDisplayName = body.externalDisplayName;
+    let displayName = body.displayName || body.name;
+
+    // For GitHub PATs: automatically fetch profile from GitHub if possible
+    if (providerKey === 'github' && token) {
+      try {
+        const ghUserRes = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'FlowForage-App',
+          },
+        });
+        if (ghUserRes.ok) {
+          const ghUser = await ghUserRes.json();
+          externalAccountId = externalAccountId || String(ghUser.id || ghUser.login);
+          externalDisplayName = externalDisplayName || ghUser.login || ghUser.name;
+          if (!displayName || displayName === 'github connection' || displayName === 'GitHub Account') {
+            displayName = `GitHub (${ghUser.login})`;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Could not verify GitHub PAT profile: ${err.message}`);
+      }
+    }
+
+    externalAccountId = externalAccountId || displayName || `${providerKey}-user-${Date.now()}`;
+    displayName = displayName || `${providerKey} connection`;
 
     const connection = await this.connectionService.createConnection({
       userId,
-      provider: body.provider.toLowerCase(),
-      displayName: body.displayName || `${body.provider} connection`,
-      externalAccountId: body.externalAccountId,
-      externalDisplayName: body.externalDisplayName,
+      provider: providerKey,
+      displayName,
+      externalAccountId: String(externalAccountId),
+      externalDisplayName,
       tokens: {
-        accessToken: body.token,
+        accessToken: token,
         metadata: body.metadata || {},
       },
     });
@@ -148,7 +186,8 @@ export class ConnectionController {
       },
     );
 
-    if (redirectMode === 'true') {
+    // Redirect directly to the provider unless explicitly set to false
+    if (redirectMode !== 'false') {
       return res.redirect(authorizationUrl);
     }
 
@@ -218,20 +257,40 @@ export class ConnectionController {
     const expiresAt = expiresIn ? new Date(Date.now() + expiresIn * 1000) : undefined;
 
     // Determine account ID based on provider response
-    const externalAccountId =
+    let externalAccountId =
       tokenData.team?.id ||
       tokenData.team_id ||
       tokenData.workspace_id ||
       tokenData.user?.id ||
       `account-${Date.now()}`;
+    let externalDisplayName = tokenData.team?.name || tokenData.workspace_name || tokenData.user?.name;
+
+    // Fetch rich identity details if provider gives access token
+    if (providerKey === 'github' && accessToken) {
+      try {
+        const ghUserRes = await fetch('https://api.github.com/user', {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'User-Agent': 'FlowForage-App',
+          },
+        });
+        if (ghUserRes.ok) {
+          const ghUser = await ghUserRes.json();
+          externalAccountId = String(ghUser.id || ghUser.login);
+          externalDisplayName = ghUser.login || ghUser.name;
+        }
+      } catch (err) {
+        this.logger.warn(`Failed to fetch GitHub user profile: ${err.message}`);
+      }
+    }
 
     // Encrypt and store connection
     const connection = await this.connectionService.createConnection({
       userId,
       provider: providerKey,
-      displayName: `${integration.displayName} Connection`,
+      displayName: externalDisplayName ? `${integration.displayName} (${externalDisplayName})` : `${integration.displayName} Connection`,
       externalAccountId: String(externalAccountId),
-      externalDisplayName: tokenData.team?.name || tokenData.user?.name,
+      externalDisplayName,
       grantedScopes: typeof tokenData.scope === 'string' ? tokenData.scope.split(',') : [],
       tokens: {
         accessToken,
@@ -243,11 +302,9 @@ export class ConnectionController {
 
     // If frontend URL is configured, redirect back to frontend
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3001';
-    const redirectTarget = `${frontendUrl}/connections?success=true&provider=${providerKey}&connectionId=${connection.id}`;
+    const redirectTarget = `${frontendUrl}/integrations?success=true&provider=${providerKey}&connectionId=${connection.id}`;
 
-    if (process.env.FRONTEND_URL) {
-      return res.redirect(redirectTarget);
-    }
+    return res.redirect(redirectTarget);
 
     return res.json({
       success: true,

@@ -160,16 +160,34 @@ export const connectionsApi = {
 
   createManual: (data: {
     provider: string;
-    name: string;
-    credentials: Record<string, any>;
-  }) =>
-    request<any>('/connections/manual', {
+    name?: string;
+    displayName?: string;
+    token?: string;
+    credentials?: Record<string, any>;
+    externalAccountId?: string;
+  }) => {
+    const token =
+      data.token ||
+      data.credentials?.accessToken ||
+      data.credentials?.token ||
+      data.credentials?.apiKey ||
+      '';
+    const displayName = data.displayName || data.name || `${data.provider} Account`;
+    return request<any>('/connections/manual', {
       method: 'POST',
-      body: JSON.stringify(data),
-    }),
+      body: JSON.stringify({
+        provider: data.provider,
+        token,
+        displayName,
+        name: displayName,
+        externalAccountId: data.externalAccountId || displayName,
+        credentials: data.credentials || { accessToken: token },
+      }),
+    });
+  },
 
   getOAuthConnectUrl: (provider: string) =>
-    `${getApiBaseUrl()}/connections/${provider}/connect?userId=${getUserId()}`,
+    `${getApiBaseUrl()}/connections/${provider}/connect?userId=${getUserId()}&redirect=true`,
 
   disconnect: (id: string) =>
     request<any>(`/connections/${id}`, {

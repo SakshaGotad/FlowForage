@@ -151,6 +151,7 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
 
   // In-drawer connection creation
   const [showConnectModal, setShowConnectModal] = useState(false);
+  const [connectLabel, setConnectLabel] = useState('');
   const [connectToken, setConnectToken] = useState('');
   const [connecting, setConnecting] = useState(false);
   const [connectMsg, setConnectMsg] = useState<string | null>(null);
@@ -290,6 +291,45 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
     setSaveStatus('unsaved');
   };
 
+  // Add an additional action step to build multi-app pipelines
+  const handleAddStep = () => {
+    const actionNodes = nodes.filter((n) => n.type === 'action');
+    const newIndex = actionNodes.length + 1;
+    const newStepId = `step_${Date.now()}`;
+    const lastNode = nodes[nodes.length - 1];
+
+    const newNode: CanvasNode = {
+      id: newStepId,
+      type: 'action',
+      x: lastNode ? lastNode.x : 320,
+      y: lastNode ? lastNode.y + 190 : 440,
+      provider: 'slack',
+      operationKey: 'message.send',
+      operationName: 'Send Channel Message',
+      connectionId: '',
+      inputMapping: {
+        channel: '#general',
+        message: 'Notification from workflow',
+      },
+    };
+
+    setNodes((prev) => [...prev, newNode]);
+    setSelectedNodeId(newStepId);
+    setSaveStatus('unsaved');
+  };
+
+  // Remove an action step
+  const handleDeleteStep = (nodeId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    if (nodes.filter((n) => n.type === 'action').length <= 1) {
+      alert('A workflow must have at least one action step.');
+      return;
+    }
+    setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+    setSelectedNodeId('trigger');
+    setSaveStatus('unsaved');
+  };
+
   // Connect new account inline
   const handleInlineConnect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -298,9 +338,10 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
     setConnectMsg(null);
 
     try {
+      const label = connectLabel.trim() || `${activeApp.name} Account`;
       const newConn = await connectionsApi.createManual({
         provider: activeNode.provider,
-        name: `${activeApp.name} (${activeNode.provider === 'discord' ? 'Bot' : 'Token'})`,
+        name: label,
         credentials: {
           accessToken: connectToken,
           apiKey: connectToken,
@@ -312,6 +353,7 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
       updateActiveNode({ connectionId: newConn.id });
       setConnectMsg('Account connected successfully!');
       setConnectToken('');
+      setConnectLabel('');
       setTimeout(() => {
         setShowConnectModal(false);
         setConnectMsg(null);
@@ -404,13 +446,9 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
     });
   };
 
-  // Calculate connector line coordinates between Node 1 and Node 2
-  const triggerNode = nodes[0];
-  const actionNode = nodes[1] || nodes[0];
-  const startX = triggerNode.x + 140;
-  const startY = triggerNode.y + 110;
-  const endX = actionNode.x + 140;
-  const endY = actionNode.y;
+  // Trigger & Action nodes for publishing
+  const triggerNode = nodes.find((n) => n.type === 'trigger') || nodes[0];
+  const actionNodes = nodes.filter((n) => n.type === 'action');
 
   return (
     <div
@@ -503,7 +541,22 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
           className="flex-1 relative bg-[radial-gradient(#D3D3C2_1px,transparent_1px)] [background-size:16px_16px] overflow-hidden"
           style={{ transform: `scale(${zoom})`, transformOrigin: '0 0' }}
         >
-          {/* SVG Connector Lines */}
+          {/* Floating Canvas Action to Add More Steps */}
+          <div className="absolute top-6 left-6 z-20 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleAddStep}
+              className="h-9 px-3.5 rounded-xl bg-surface-card border border-border-subtle hover:border-brand-lime text-text-primary text-xs font-semibold flex items-center gap-2 shadow-sm transition-all hover:bg-brand-lime-soft/40"
+            >
+              <span className="material-symbols-outlined text-[18px] text-brand-lime-hover">add_circle</span>
+              <span>Add Action Step</span>
+            </button>
+            <span className="text-[11px] text-text-muted font-mono bg-surface-card/80 px-2.5 py-1.5 rounded-lg border border-border-subtle/60">
+              {nodes.length} {nodes.length === 1 ? 'step' : 'steps'} in pipeline
+            </span>
+          </div>
+
+          {/* Dynamic Sequential SVG Connector Lines */}
           <svg className="absolute inset-0 w-full h-full pointer-events-none z-0">
             <defs>
               <marker
@@ -518,18 +571,28 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                 <path d="M 0 1 L 10 5 L 0 9 z" fill="#695A79" />
               </marker>
             </defs>
-            <path
-              d={`M ${startX} ${startY} C ${startX} ${startY + 60}, ${endX} ${endY - 60}, ${endX} ${endY}`}
-              fill="none"
-              stroke="#695A79"
-              strokeWidth="2"
-              strokeDasharray="4 4"
-              markerEnd="url(#arrow)"
-            />
+            {nodes.slice(0, -1).map((fromNode, i) => {
+              const toNode = nodes[i + 1];
+              const startX = fromNode.x + 144;
+              const startY = fromNode.y + 115;
+              const endX = toNode.x + 144;
+              const endY = toNode.y;
+              return (
+                <path
+                  key={`connector-${fromNode.id}-${toNode.id}`}
+                  d={`M ${startX} ${startY} C ${startX} ${startY + 60}, ${endX} ${endY - 60}, ${endX} ${endY}`}
+                  fill="none"
+                  stroke="#695A79"
+                  strokeWidth="2"
+                  strokeDasharray="4 4"
+                  markerEnd="url(#arrow)"
+                />
+              );
+            })}
           </svg>
 
           {/* Render All Draggable Canvas Nodes */}
-          {nodes.map((node) => {
+          {nodes.map((node, nodeIdx) => {
             const isSelected = selectedNodeId === node.id;
             const app = apps.find((a) => a.key === node.provider) || apps[0];
 
@@ -553,13 +616,27 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                 }`}
               >
                 {/* Node Header */}
-                <div className="flex items-center justify-between mb-3 pointer-events-none">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted font-mono">
-                    {node.type === 'trigger' ? '1. Trigger Event' : '2. Action Step'}
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-text-muted font-mono pointer-events-none">
+                    {node.type === 'trigger'
+                      ? '1. Trigger Event'
+                      : `${nodeIdx + 1}. Action Step`}
                   </span>
-                  <span className="text-[10px] px-2 py-0.5 rounded font-mono font-semibold uppercase bg-surface-subtle text-text-secondary">
-                    {node.provider}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] px-2 py-0.5 rounded font-mono font-semibold uppercase bg-surface-subtle text-text-secondary pointer-events-none">
+                      {node.provider}
+                    </span>
+                    {node.type === 'action' && nodes.filter((n) => n.type === 'action').length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteStep(node.id, e)}
+                        className="p-1 rounded text-text-muted hover:text-status-error transition-colors cursor-pointer"
+                        title="Delete this step"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">delete</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Node Content */}
@@ -946,6 +1023,13 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                 {activeNode.provider === 'discord' ? 'Discord Bot Token' : 'API Token / Personal Access Key'}
               </label>
               <input
+                type="text"
+                placeholder="Account Label (e.g. Work GitHub, Personal Slack)"
+                value={connectLabel}
+                onChange={(e) => setConnectLabel(e.target.value)}
+                className="w-full h-9 px-3 rounded-lg bg-surface-subtle/30 border border-border-subtle text-xs text-text-primary focus:outline-none"
+              />
+              <input
                 type="password"
                 required
                 placeholder="Paste token here..."
@@ -1004,7 +1088,9 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
               When published, this workflow will listen for incoming events from{' '}
               <strong className="text-text-primary capitalize">{triggerNode.provider}</strong>{' '}
               and execute actions on{' '}
-              <strong className="text-text-primary capitalize">{actionNode.provider}</strong>.
+              <strong className="text-text-primary capitalize">
+                {actionNodes.map((a) => a.provider).filter(Boolean).join(', ') || 'configured actions'}
+              </strong>.
             </p>
 
             <div className="p-3 rounded-lg bg-surface-subtle font-mono text-[11px] text-text-secondary flex items-center justify-between">

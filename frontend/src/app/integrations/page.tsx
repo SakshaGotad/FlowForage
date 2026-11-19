@@ -48,6 +48,7 @@ export default function IntegrationsPage() {
   const [connections, setConnections] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedApp, setSelectedApp] = useState<any | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
   const [manualToken, setManualToken] = useState('');
   const [manualAccountName, setManualAccountName] = useState('');
   const [connecting, setConnecting] = useState(false);
@@ -80,14 +81,8 @@ export default function IntegrationsPage() {
     loadData();
   }, []);
 
-  const isConnected = (providerKey: string) => {
-    return connections.some(
-      (c) => c.provider.toLowerCase() === providerKey.toLowerCase(),
-    );
-  };
-
-  const getConnection = (providerKey: string) => {
-    return connections.find(
+  const getAppConnections = (providerKey: string) => {
+    return connections.filter(
       (c) => c.provider.toLowerCase() === providerKey.toLowerCase(),
     );
   };
@@ -100,23 +95,28 @@ export default function IntegrationsPage() {
     setErrorMessage(null);
 
     try {
+      const existingCount = getAppConnections(selectedApp.key).length;
+      const defaultName = existingCount > 0
+        ? `${selectedApp.displayName} Account ${existingCount + 1}`
+        : `${selectedApp.displayName} Account`;
+
       await connectionsApi.createManual({
         provider: selectedApp.key,
-        name: manualAccountName || `${selectedApp.displayName} Account`,
+        name: manualAccountName.trim() || defaultName,
         credentials: {
-          accessToken: manualToken,
-          apiKey: manualToken,
+          accessToken: manualToken.trim(),
+          apiKey: manualToken.trim(),
         },
       });
 
       setSuccessMessage(`Successfully connected ${selectedApp.displayName}!`);
       setManualToken('');
       setManualAccountName('');
+      setShowAddForm(false);
       await loadData();
       setTimeout(() => {
         setSuccessMessage(null);
-        setSelectedApp(null);
-      }, 1500);
+      }, 2500);
     } catch (err: any) {
       setErrorMessage(err.message || 'Failed to connect account.');
     } finally {
@@ -125,13 +125,12 @@ export default function IntegrationsPage() {
   };
 
   const handleDisconnect = async (connectionId: string) => {
-    if (!confirm('Are you sure you want to disconnect this integration?')) {
+    if (!confirm('Are you sure you want to disconnect this account?')) {
       return;
     }
     try {
       await connectionsApi.disconnect(connectionId);
       await loadData();
-      setSelectedApp(null);
     } catch (err: any) {
       alert(`Error disconnecting: ${err.message}`);
     }
@@ -141,6 +140,8 @@ export default function IntegrationsPage() {
     app.displayName.toLowerCase().includes(search.toLowerCase()) ||
     app.key.toLowerCase().includes(search.toLowerCase()),
   );
+
+  const selectedAppConns = selectedApp ? getAppConnections(selectedApp.key) : [];
 
   return (
     <AppShell>
@@ -152,7 +153,7 @@ export default function IntegrationsPage() {
               Integrations Catalog
             </h1>
             <p className="text-sm text-text-secondary mt-1">
-              Connect external SaaS services and developer tools to power your automations.
+              Connect multiple SaaS accounts (Personal, Work, Team) to power your automations.
             </p>
           </div>
 
@@ -175,8 +176,8 @@ export default function IntegrationsPage() {
         {/* Integration Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredIntegrations.map((app) => {
-            const connected = isConnected(app.key);
-            const conn = getConnection(app.key);
+            const appConns = getAppConnections(app.key);
+            const connected = appConns.length > 0;
 
             return (
               <div
@@ -191,7 +192,7 @@ export default function IntegrationsPage() {
                     {connected ? (
                       <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-status-success-bg text-status-success">
                         <span className="w-1.5 h-1.5 rounded-full bg-status-success"></span>
-                        Connected
+                        {appConns.length === 1 ? '1 Account Connected' : `${appConns.length} Accounts Connected`}
                       </span>
                     ) : (
                       <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-surface-subtle text-text-muted">
@@ -210,11 +211,12 @@ export default function IntegrationsPage() {
 
                 <div className="pt-4 border-t border-border-subtle/50 flex items-center justify-between">
                   <span className="text-[11px] font-mono text-text-muted uppercase">
-                    {app.authType.replace('_', ' ')}
+                    {app.authType?.replace('_', ' ')}
                   </span>
                   <button
                     onClick={() => {
                       setSelectedApp(app);
+                      setShowAddForm(appConns.length === 0);
                       setErrorMessage(null);
                       setSuccessMessage(null);
                     }}
@@ -224,7 +226,7 @@ export default function IntegrationsPage() {
                         : 'bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg'
                     }`}
                   >
-                    {connected ? 'Manage Account' : 'Connect'}
+                    {connected ? `Manage Accounts (${appConns.length})` : 'Connect'}
                   </button>
                 </div>
               </div>
@@ -233,7 +235,7 @@ export default function IntegrationsPage() {
         </div>
 
         {/* ===================================================================
-            Connection Modal (Stitch Screen 7 & 8)
+            MULTI-ACCOUNT CONNECTION & MANAGEMENT MODAL
         =================================================================== */}
         {selectedApp && (
           <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
@@ -245,15 +247,18 @@ export default function IntegrationsPage() {
                   </div>
                   <div>
                     <h3 className="font-semibold text-base text-text-primary">
-                      Connect {selectedApp.displayName}
+                      {selectedApp.displayName} Connections
                     </h3>
                     <p className="text-xs text-text-secondary">
-                      Authentication & Permissions
+                      Multi-account authentication & workspace permissions
                     </p>
                   </div>
                 </div>
                 <button
-                  onClick={() => setSelectedApp(null)}
+                  onClick={() => {
+                    setSelectedApp(null);
+                    setShowAddForm(false);
+                  }}
                   className="p-1 rounded text-text-muted hover:text-text-primary transition-colors"
                 >
                   <span className="material-symbols-outlined text-[20px]">
@@ -262,9 +267,9 @@ export default function IntegrationsPage() {
                 </button>
               </div>
 
-              <div className="p-6">
+              <div className="p-6 max-h-[75vh] overflow-y-auto flex flex-col gap-5">
                 {successMessage && (
-                  <div className="mb-4 p-3 rounded-lg bg-status-success-bg text-status-success text-xs font-semibold flex items-center gap-2">
+                  <div className="p-3 rounded-lg bg-status-success-bg text-status-success text-xs font-semibold flex items-center gap-2">
                     <span className="material-symbols-outlined text-[16px]">
                       check_circle
                     </span>
@@ -273,7 +278,7 @@ export default function IntegrationsPage() {
                 )}
 
                 {errorMessage && (
-                  <div className="mb-4 p-3 rounded-lg bg-status-error-bg text-status-error text-xs font-semibold flex items-center gap-2">
+                  <div className="p-3 rounded-lg bg-status-error-bg text-status-error text-xs font-semibold flex items-center gap-2">
                     <span className="material-symbols-outlined text-[16px]">
                       error
                     </span>
@@ -281,67 +286,102 @@ export default function IntegrationsPage() {
                   </div>
                 )}
 
-                {isConnected(selectedApp.key) ? (
-                  <div className="flex flex-col gap-4">
-                    <div className="p-4 rounded-xl bg-surface-subtle/50 border border-border-subtle flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <span className="w-2.5 h-2.5 rounded-full bg-status-success"></span>
-                        <div className="flex flex-col">
-                          <span className="text-xs font-semibold text-text-primary">
-                            {getConnection(selectedApp.key)?.displayName ||
-                              'Active Account'}
-                          </span>
-                          <span className="text-[10px] text-text-secondary font-mono">
-                            Connected on{' '}
-                            {new Date(
-                              getConnection(selectedApp.key)?.createdAt,
-                            ).toLocaleDateString()}
-                          </span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] px-2 py-0.5 rounded bg-status-success-bg text-status-success font-semibold">
-                        Healthy
+                {/* List Existing Connected Accounts */}
+                {selectedAppConns.length > 0 && !showAddForm && (
+                  <div className="flex flex-col gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-text-primary">
+                        Connected Accounts ({selectedAppConns.length})
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddForm(true)}
+                        className="text-xs font-semibold text-brand-lime-hover hover:underline flex items-center gap-1"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">add</span>
+                        <span>Add Another Account</span>
+                      </button>
                     </div>
 
-                    <div className="flex justify-end gap-3 mt-4">
+                    <div className="flex flex-col gap-2">
+                      {selectedAppConns.map((c) => (
+                        <div
+                          key={c.id}
+                          className="p-3.5 rounded-xl bg-surface-subtle/50 border border-border-subtle flex items-center justify-between"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-2.5 h-2.5 rounded-full bg-status-success shrink-0"></span>
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-xs font-semibold text-text-primary truncate">
+                                {c.displayName || `${selectedApp.displayName} Account`}
+                              </span>
+                              <span className="text-[10px] text-text-secondary font-mono truncate">
+                                {c.externalDisplayName || c.externalAccountId || 'Active Account'} • Connected on{' '}
+                                {new Date(c.createdAt).toLocaleDateString()}
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDisconnect(c.id)}
+                            className="px-2.5 py-1 rounded bg-status-error-bg text-status-error hover:bg-status-error/20 text-[11px] font-semibold transition-colors shrink-0 ml-3"
+                          >
+                            Disconnect
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="flex justify-end gap-3 mt-3 pt-3 border-t border-border-subtle/50">
                       <button
                         type="button"
                         onClick={() => setSelectedApp(null)}
                         className="px-4 py-2 rounded-lg bg-surface-subtle text-xs font-semibold text-text-primary hover:bg-surface-subtle/80"
                       >
-                        Close
+                        Done
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          handleDisconnect(getConnection(selectedApp.key).id)
-                        }
-                        className="px-4 py-2 rounded-lg bg-status-error-bg text-status-error hover:bg-status-error/20 text-xs font-semibold transition-colors"
+                        onClick={() => setShowAddForm(true)}
+                        className="px-4 py-2 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg text-xs font-semibold shadow-xs"
                       >
-                        Disconnect Account
+                        + Add Another Account
                       </button>
                     </div>
                   </div>
-                ) : (
-                  <div className="flex flex-col gap-6">
-                    {/* Option 1: 1-Click OAuth */}
+                )}
+
+                {/* Connect Account Form (OAuth + Token) */}
+                {(showAddForm || selectedAppConns.length === 0) && (
+                  <div className="flex flex-col gap-5">
+                    {selectedAppConns.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAddForm(false)}
+                        className="text-xs font-semibold text-text-secondary hover:text-text-primary self-start flex items-center gap-1"
+                      >
+                        ← Back to Connected Accounts
+                      </button>
+                    )}
+
+                    {/* Method 1: 1-Click OAuth */}
                     {selectedApp.authType?.toLowerCase() === 'oauth2' && (
                       <div className="flex flex-col gap-2">
                         <label className="text-xs font-semibold text-text-primary">
                           Method 1: Authorize with OAuth 2.0
                         </label>
-                        <p className="text-xs text-text-secondary mb-2">
-                          Redirects to {selectedApp.displayName} to securely authorize FlowForage.
+                        <p className="text-xs text-text-secondary">
+                          Directly authorizes FlowForage through {selectedApp.displayName}&apos;s secure login window.
                         </p>
                         <a
                           href={connectionsApi.getOAuthConnectUrl(selectedApp.key)}
-                          className="w-full h-10 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs"
+                          className="w-full h-10 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs mt-1"
                         >
                           <span className="material-symbols-outlined text-[16px]">
                             open_in_new
                           </span>
-                          <span>Connect with {selectedApp.displayName}</span>
+                          <span>Connect with {selectedApp.displayName} OAuth</span>
                         </a>
                       </div>
                     )}
@@ -350,21 +390,23 @@ export default function IntegrationsPage() {
                       <div className="relative flex items-center justify-center">
                         <div className="w-full border-t border-border-subtle"></div>
                         <span className="bg-surface-card px-3 text-[10px] font-semibold uppercase tracking-wider text-text-muted absolute">
-                          Or manual token
+                          Or connect with token
                         </span>
                       </div>
                     )}
 
-                    {/* Option 2: Manual Personal Access Token / API Key */}
+                    {/* Method 2: Manual Personal Access Token / API Key */}
                     <form onSubmit={handleManualConnect} className="flex flex-col gap-3">
                       <label className="text-xs font-semibold text-text-primary">
-                        {selectedApp.authType === 'bot_token'
+                        {selectedApp.authType?.toLowerCase() === 'oauth2'
+                          ? 'Method 2: Personal Access Token / API Secret'
+                          : selectedApp.authType === 'bot_token'
                           ? 'Enter Bot Token'
-                          : 'Enter Personal Access Token or API Key'}
+                          : 'Enter Personal Access Token / API Key'}
                       </label>
                       <input
                         type="text"
-                        placeholder="Account Label (e.g. Work Workspace)"
+                        placeholder="Account Label (e.g. Work Account, Personal, Team Bot)"
                         value={manualAccountName}
                         onChange={(e) => setManualAccountName(e.target.value)}
                         className="w-full h-9 px-3 rounded-lg bg-surface-subtle/30 border border-border-subtle text-xs text-text-primary placeholder:text-text-muted focus:outline-none focus:border-text-secondary"
@@ -384,13 +426,24 @@ export default function IntegrationsPage() {
                       <p className="text-[11px] text-text-muted">
                         Stored securely at rest using AES-256-GCM encryption.
                       </p>
-                      <button
-                        type="submit"
-                        disabled={connecting}
-                        className="w-full h-9 mt-1 rounded-lg bg-surface-subtle hover:bg-surface-subtle/80 text-text-primary font-semibold text-xs transition-colors disabled:opacity-50"
-                      >
-                        {connecting ? 'Saving Token...' : 'Save & Connect Token'}
-                      </button>
+                      <div className="flex justify-end gap-2 mt-1">
+                        {selectedAppConns.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAddForm(false)}
+                            className="px-3.5 py-2 rounded-lg bg-surface-subtle text-xs font-semibold text-text-primary"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={connecting || !manualToken}
+                          className="px-4 py-2 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors disabled:opacity-50"
+                        >
+                          {connecting ? 'Saving Token...' : 'Save & Connect'}
+                        </button>
+                      </div>
                     </form>
                   </div>
                 )}

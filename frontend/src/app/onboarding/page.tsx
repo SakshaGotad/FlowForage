@@ -337,31 +337,54 @@ export default function OnboardingPage() {
               })}
             </div>
 
-            {/* Connection Input for Selected App */}
-            <form onSubmit={handleConnectApp} className="p-4 rounded-xl bg-surface-subtle/40 border border-border-subtle flex flex-col gap-3">
-              <label className="text-xs font-semibold text-text-primary capitalize">
-                Connect {selectedApp} Account
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  placeholder={`Enter ${selectedApp.toUpperCase()} Personal Access Token or API Key`}
-                  value={manualToken}
-                  onChange={(e) => setManualToken(e.target.value)}
-                  className="flex-1 h-9 px-3 rounded-lg bg-surface-card border border-border-subtle text-xs text-text-primary font-mono placeholder:text-text-muted focus:outline-none focus:border-text-secondary"
-                />
-                <button
-                  type="submit"
-                  disabled={connecting || !manualToken}
-                  className="px-4 h-9 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors disabled:opacity-50"
-                >
-                  {connecting ? 'Saving...' : 'Connect'}
-                </button>
-              </div>
-              <p className="text-[10px] text-text-muted">
-                Tip: You can also connect anytime later from the Integrations tab.
-              </p>
-            </form>
+            {/* Connection Options for Selected App */}
+            <div className="flex flex-col gap-3">
+              {['github', 'slack', 'linear', 'notion'].includes(selectedApp) && (
+                <div className="p-4 rounded-xl bg-surface-subtle/40 border border-border-subtle flex flex-col gap-2.5">
+                  <label className="text-xs font-semibold text-text-primary capitalize">
+                    Method 1: 1-Click OAuth 2.0
+                  </label>
+                  <p className="text-[11px] text-text-secondary">
+                    Authorize FlowForage directly through {selectedApp.toUpperCase()}&apos;s secure login window.
+                  </p>
+                  <a
+                    href={connectionsApi.getOAuthConnectUrl(selectedApp)}
+                    className="w-full h-9 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs"
+                  >
+                    <span className="material-symbols-outlined text-[16px]">open_in_new</span>
+                    <span className="capitalize">Connect with {selectedApp}</span>
+                  </a>
+                </div>
+              )}
+
+              {/* Manual Token Fallback */}
+              <form onSubmit={handleConnectApp} className="p-4 rounded-xl bg-surface-subtle/40 border border-border-subtle flex flex-col gap-3">
+                <label className="text-xs font-semibold text-text-primary capitalize">
+                  {['github', 'slack', 'linear', 'notion'].includes(selectedApp)
+                    ? 'Method 2: Personal Access Token / API Key'
+                    : `Enter ${selectedApp.toUpperCase()} API Key / Token`}
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    placeholder={`Paste ${selectedApp.toUpperCase()} Token or Key`}
+                    value={manualToken}
+                    onChange={(e) => setManualToken(e.target.value)}
+                    className="flex-1 h-9 px-3 rounded-lg bg-surface-card border border-border-subtle text-xs text-text-primary font-mono placeholder:text-text-muted focus:outline-none focus:border-text-secondary"
+                  />
+                  <button
+                    type="submit"
+                    disabled={connecting || !manualToken}
+                    className="px-4 h-9 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors disabled:opacity-50"
+                  >
+                    {connecting ? 'Saving...' : 'Connect'}
+                  </button>
+                </div>
+                <p className="text-[10px] text-text-muted">
+                  Encrypted at rest with AES-256-GCM.
+                </p>
+              </form>
+            </div>
 
             <div className="flex justify-between pt-4 border-t border-border-subtle/50">
               <button

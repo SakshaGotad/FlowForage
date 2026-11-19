@@ -89,6 +89,26 @@ describe('ConnectionController', () => {
     );
   });
 
+  it('should connect a token with only provider and token, defaulting externalAccountId', async () => {
+    const res = await controller.createManualConnection(
+      { 'x-user-id': 'u-1' },
+      {
+        provider: 'github',
+        name: 'My Personal GitHub',
+        token: 'ghp_test_token_123',
+      },
+    );
+
+    expect(res.success).toBe(true);
+    expect(mockConnectionService.createConnection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: 'github',
+        userId: 'u-1',
+        tokens: { accessToken: 'ghp_test_token_123', metadata: {} },
+      }),
+    );
+  });
+
   it('should initiate OAuth connection and return authorization URL', async () => {
     process.env.GITHUB_CLIENT_ID = 'test-client-id';
 
