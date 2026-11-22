@@ -78,8 +78,62 @@ export default function IntegrationsPage() {
   };
 
   useEffect(() => {
+    // If running inside a popup callback window from OAuth redirect
+    if (typeof window !== 'undefined' && window.opener) {
+      const urlParams = new URLSearchParams(window.location.search);
+      if (urlParams.get('success') === 'true') {
+        const provider = urlParams.get('provider') || '';
+        try {
+          window.opener.postMessage({ type: 'FLOWFORAGE_OAUTH_SUCCESS', provider }, '*');
+        } catch (e) {
+          // ignore
+        }
+        window.close();
+        return;
+      }
+    }
+
     loadData();
+
+    // Listen for OAuth completion from popup
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'FLOWFORAGE_OAUTH_SUCCESS') {
+        setSuccessMessage(`Successfully connected ${event.data.provider || 'account'}!`);
+        loadData();
+        setShowAddForm(false);
+        setTimeout(() => setSuccessMessage(null), 3000);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
   }, []);
+
+  const openOAuthPopup = (providerKey: string) => {
+    const url = connectionsApi.getOAuthConnectUrl(providerKey);
+    const width = 600;
+    const height = 750;
+    const left = window.screenX + (window.outerWidth - width) / 2;
+    const top = window.screenY + (window.outerHeight - height) / 2;
+
+    const popup = window.open(
+      url,
+      `oauth_${providerKey}`,
+      `width=${width},height=${height},left=${left},top=${top},status=no,menubar=no,toolbar=no`,
+    );
+
+    if (!popup || popup.closed) {
+      window.location.href = url;
+      return;
+    }
+
+    const timer = setInterval(() => {
+      if (popup.closed) {
+        clearInterval(timer);
+        loadData();
+      }
+    }, 1200);
+  };
 
   const getAppConnections = (providerKey: string) => {
     return connections.filter(
@@ -374,15 +428,19 @@ export default function IntegrationsPage() {
                         <p className="text-xs text-text-secondary">
                           Directly authorizes FlowForage through {selectedApp.displayName}&apos;s secure login window.
                         </p>
-                        <a
-                          href={connectionsApi.getOAuthConnectUrl(selectedApp.key)}
+                        <button
+                          type="button"
+                          onClick={() => openOAuthPopup(selectedApp.key)}
                           className="w-full h-10 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs mt-1"
                         >
                           <span className="material-symbols-outlined text-[16px]">
                             open_in_new
                           </span>
                           <span>Connect with {selectedApp.displayName} OAuth</span>
-                        </a>
+                        </button>
+                        <p className="text-[11px] text-text-muted leading-tight mt-0.5">
+                          Note: Authorizes whichever account is currently active in this browser. To link a different account without switching browser sessions, use Method 2 below.
+                        </p>
                       </div>
                     )}
 

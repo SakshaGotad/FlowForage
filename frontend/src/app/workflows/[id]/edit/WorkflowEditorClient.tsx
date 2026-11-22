@@ -365,6 +365,40 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
     }
   };
 
+  const openOAuthPopup = (providerKey: string) => {
+    const url = connectionsApi.getOAuthConnectUrl(providerKey);
+    const width = 600;
+    const height = 750;
+    const left = window.screenX + (window.outerWidth - width) / 2;
+    const top = window.screenY + (window.outerHeight - height) / 2;
+
+    const popup = window.open(
+      url,
+      `oauth_${providerKey}`,
+      `width=${width},height=${height},left=${left},top=${top},status=no,menubar=no,toolbar=no`,
+    );
+
+    if (!popup || popup.closed) {
+      window.location.href = url;
+      return;
+    }
+
+    const timer = setInterval(async () => {
+      if (popup.closed) {
+        clearInterval(timer);
+        const updated = await connectionsApi.list().catch(() => []);
+        setConnections(updated);
+        const latest = updated.filter(
+          (c: any) => c.provider.toLowerCase() === providerKey.toLowerCase(),
+        )[0];
+        if (latest) {
+          updateActiveNode({ connectionId: latest.id });
+          setShowConnectModal(false);
+        }
+      }
+    }, 1200);
+  };
+
   // Save workflow definition to backend
   const handleSave = async (publish = false) => {
     setSaveStatus('saving');
@@ -1005,13 +1039,14 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
 
             {['github', 'slack', 'linear', 'notion'].includes(activeNode.provider) && (
               <div className="flex flex-col gap-2 pb-3 border-b border-border-subtle/60">
-                <a
-                  href={connectionsApi.getOAuthConnectUrl(activeNode.provider)}
+                <button
+                  type="button"
+                  onClick={() => openOAuthPopup(activeNode.provider)}
                   className="w-full h-9 rounded-lg bg-brand-lime hover:bg-brand-lime-hover text-sidebar-bg font-semibold text-xs transition-colors flex items-center justify-center gap-2 shadow-xs"
                 >
                   <span className="material-symbols-outlined text-[16px]">open_in_new</span>
                   <span>Connect with {activeApp.name} OAuth</span>
-                </a>
+                </button>
                 <span className="text-[10px] text-center text-text-muted">
                   or enter personal access token below
                 </span>

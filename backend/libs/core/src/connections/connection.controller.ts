@@ -305,13 +305,6 @@ export class ConnectionController {
     const redirectTarget = `${frontendUrl}/integrations?success=true&provider=${providerKey}&connectionId=${connection.id}`;
 
     return res.redirect(redirectTarget);
-
-    return res.json({
-      success: true,
-      provider: providerKey,
-      connection,
-      message: `Successfully authorized and connected ${integration.displayName}`,
-    });
   }
 
   /**

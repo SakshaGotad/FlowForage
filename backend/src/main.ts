@@ -1,5 +1,5 @@
 import * as dotenv from 'dotenv';
-dotenv.config();
+dotenv.config({ override: true });
 
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';

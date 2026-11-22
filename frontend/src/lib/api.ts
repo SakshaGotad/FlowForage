@@ -7,11 +7,6 @@ export function getApiBaseUrl(): string {
   if (process.env.NEXT_PUBLIC_API_URL) {
     return process.env.NEXT_PUBLIC_API_URL;
   }
-  if (typeof window !== 'undefined') {
-    // Client-side: use relative path so Next.js rewrites proxy to backend at localhost:3000
-    return '';
-  }
-  // Server-side SSR: default to backend URL
   return process.env.BACKEND_URL || 'http://localhost:3000';
 }
 

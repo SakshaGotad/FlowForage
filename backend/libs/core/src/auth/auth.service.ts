@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   NotFoundException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../storage/prisma.service';
 import * as bcrypt from 'bcrypt';
@@ -31,6 +32,8 @@ export interface GoogleUserProfile {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(private readonly prisma: PrismaService) {}
 
   async register(dto: RegisterUserDto): Promise<UserSummary> {
@@ -113,6 +116,8 @@ export class AuthService {
     url.searchParams.set('scope', 'openid email profile');
     url.searchParams.set('access_type', 'offline');
     url.searchParams.set('prompt', 'select_account');
+
+    this.logger.log(`Generated Google OAuth URL with client_id: ${clientId.substring(0, 16)}... and redirect_uri: ${callbackUrl}`);
 
     return url.toString();
   }
