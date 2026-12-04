@@ -1,9 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { authApi, setStoredUser } from '@/lib/api';
+import {
+  authApi,
+  workflowsApi,
+  getStoredUser,
+  setStoredUser,
+  isUserOnboarded,
+  setUserOnboarded,
+} from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -11,6 +18,18 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const existing = getStoredUser();
+    if (existing) {
+      setStoredUser(existing);
+      if (isUserOnboarded(existing.id)) {
+        router.replace('/dashboard');
+      } else {
+        router.replace('/onboarding');
+      }
+    }
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -20,11 +39,29 @@ export default function LoginPage() {
     try {
       const res = await authApi.login({ email, password });
       setStoredUser(res.user);
-      const onboarded = localStorage.getItem('flowforage_onboarded');
+
+      let onboarded = isUserOnboarded(res.user.id);
       if (!onboarded) {
-        router.push('/onboarding');
+        // Returning user on a new browser/session: check if they already have workflows
+        const existingWorkflows = await workflowsApi.list().catch(() => []);
+        if (Array.isArray(existingWorkflows) && existingWorkflows.length > 0) {
+          setUserOnboarded(res.user.id);
+          onboarded = true;
+        }
       } else {
-        router.push('/dashboard');
+        setUserOnboarded(res.user.id);
+      }
+
+      if (!onboarded) {
+        router.replace('/onboarding');
+      } else {
+        const redirectParam =
+          typeof window !== 'undefined'
+            ? new URLSearchParams(window.location.search).get('redirect')
+            : null;
+        const safeRedirect =
+          redirectParam && redirectParam.startsWith('/') ? redirectParam : '/dashboard';
+        router.replace(safeRedirect);
       }
     } catch (err: any) {
       setError(err.message || 'Failed to sign in. Please check your credentials.');

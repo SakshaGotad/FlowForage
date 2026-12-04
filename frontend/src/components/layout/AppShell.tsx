@@ -3,7 +3,13 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { clearStoredUser } from '@/lib/api';
+import {
+  clearStoredUser,
+  getStoredUser,
+  setStoredUser,
+  authApi,
+  StoredUser,
+} from '@/lib/api';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -12,27 +18,54 @@ interface AppShellProps {
 export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [user, setUser] = useState<{ name?: string; email?: string } | null>(
-    null,
-  );
+  const [user, setUser] = useState<StoredUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('flowforage_user');
-      if (stored) {
-        try {
-          setUser(JSON.parse(stored));
-        } catch (e) {
-          // ignore
-        }
-      }
+    const stored = getStoredUser();
+    if (!stored) {
+      clearStoredUser();
+      router.replace(`/login?redirect=${encodeURIComponent(pathname || '/dashboard')}`);
+      return;
     }
-  }, []);
+
+    // Ensure session cookie is synced if localStorage had user
+    setStoredUser(stored);
+    setUser(stored);
+    setAuthChecked(true);
+
+    // Verify user still exists on backend
+    authApi
+      .me()
+      .then((res) => {
+        if (res?.user?.id) {
+          setStoredUser(res.user);
+          setUser(res.user);
+        }
+      })
+      .catch(() => {
+        clearStoredUser();
+        router.replace('/login');
+      });
+  }, [pathname, router]);
 
   const handleLogout = () => {
     clearStoredUser();
-    router.push('/login');
+    router.replace('/login');
   };
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-surface-canvas flex flex-col items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-8 h-8 rounded-full border-2 border-brand-lime border-t-transparent animate-spin"></div>
+          <span className="font-mono text-xs text-text-secondary">
+            Verifying session...
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   const isNavActive = (path: string) => {
     if (path === '/dashboard' && (pathname === '/' || pathname === '/dashboard')) {

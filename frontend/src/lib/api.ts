@@ -10,30 +10,70 @@ export function getApiBaseUrl(): string {
   return process.env.BACKEND_URL || 'http://localhost:3000';
 }
 
-export function getUserId(): string {
-  if (typeof window !== 'undefined') {
-    const stored = localStorage.getItem('flowforage_user');
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        if (parsed.id) return parsed.id;
-      } catch (e) {
-        // ignore
-      }
-    }
-  }
-  return 'usr_demo_developer_1';
+export interface StoredUser {
+  id: string;
+  email: string;
+  name?: string | null;
+  avatarUrl?: string | null;
+  authProvider?: string;
 }
 
-export function setStoredUser(user: any) {
-  if (typeof window !== 'undefined') {
+const SESSION_COOKIE_NAME = 'flowforage_session';
+
+function setCookie(name: string, value: string, maxAgeSeconds = 60 * 60 * 24 * 7) {
+  if (typeof document !== 'undefined') {
+    document.cookie = `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAgeSeconds}; SameSite=Lax`;
+  }
+}
+
+function deleteCookie(name: string) {
+  if (typeof document !== 'undefined') {
+    document.cookie = `${name}=; Path=/; Max-Age=0; SameSite=Lax`;
+  }
+}
+
+export function getStoredUser(): StoredUser | null {
+  if (typeof window === 'undefined') return null;
+  const stored = localStorage.getItem('flowforage_user');
+  if (!stored) return null;
+  try {
+    const parsed = JSON.parse(stored);
+    if (parsed && parsed.id) return parsed as StoredUser;
+  } catch (e) {
+    // ignore malformed JSON
+  }
+  return null;
+}
+
+export function getUserId(): string {
+  const user = getStoredUser();
+  return user?.id || '';
+}
+
+export function setStoredUser(user: StoredUser) {
+  if (typeof window !== 'undefined' && user?.id) {
     localStorage.setItem('flowforage_user', JSON.stringify(user));
+    setCookie(SESSION_COOKIE_NAME, user.id);
   }
 }
 
 export function clearStoredUser() {
   if (typeof window !== 'undefined') {
     localStorage.removeItem('flowforage_user');
+    deleteCookie(SESSION_COOKIE_NAME);
+    deleteCookie('flowforage_onboarded');
+  }
+}
+
+export function isUserOnboarded(userId: string): boolean {
+  if (typeof window === 'undefined' || !userId) return false;
+  return localStorage.getItem(`flowforage_onboarded_${userId}`) === 'true';
+}
+
+export function setUserOnboarded(userId: string) {
+  if (typeof window !== 'undefined' && userId) {
+    localStorage.setItem(`flowforage_onboarded_${userId}`, 'true');
+    setCookie(`flowforage_onboarded_${userId}`, 'true');
   }
 }
 

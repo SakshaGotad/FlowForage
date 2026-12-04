@@ -2,7 +2,12 @@
 
 import React, { useEffect, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { setStoredUser } from '@/lib/api';
+import {
+  setStoredUser,
+  isUserOnboarded,
+  setUserOnboarded,
+  workflowsApi,
+} from '@/lib/api';
 
 function CallbackHandler() {
   const router = useRouter();
@@ -13,22 +18,34 @@ function CallbackHandler() {
     const email = searchParams.get('email');
     const name = searchParams.get('name');
 
-    if (userId) {
+    async function completeAuth() {
+      if (!userId) {
+        router.replace('/login');
+        return;
+      }
+
       setStoredUser({
         id: userId,
         email: email || '',
         name: name || '',
         authProvider: 'google',
       });
-      const onboarded = localStorage.getItem('flowforage_onboarded');
+
+      let onboarded = isUserOnboarded(userId);
       if (!onboarded) {
-        router.push('/onboarding');
+        const existingWorkflows = await workflowsApi.list().catch(() => []);
+        if (Array.isArray(existingWorkflows) && existingWorkflows.length > 0) {
+          setUserOnboarded(userId);
+          onboarded = true;
+        }
       } else {
-        router.push('/dashboard');
+        setUserOnboarded(userId);
       }
-    } else {
-      router.push('/login');
+
+      router.replace(onboarded ? '/dashboard' : '/onboarding');
     }
+
+    completeAuth();
   }, [searchParams, router]);
 
   return (

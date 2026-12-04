@@ -7,6 +7,8 @@ import {
   workflowsApi,
   integrationsApi,
   connectionsApi,
+  getStoredUser,
+  clearStoredUser,
 } from '@/lib/api';
 
 interface WorkflowEditorClientProps {
@@ -165,6 +167,13 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
 
   // Load existing workflow and backend data
   useEffect(() => {
+    const storedUser = getStoredUser();
+    if (!storedUser) {
+      clearStoredUser();
+      router.replace('/login');
+      return;
+    }
+
     async function load() {
       try {
         const [backendApps, backendConns] = await Promise.all([

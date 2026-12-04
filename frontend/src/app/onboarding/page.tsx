@@ -2,11 +2,20 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { integrationsApi, connectionsApi, workflowsApi } from '@/lib/api';
+import {
+  integrationsApi,
+  connectionsApi,
+  workflowsApi,
+  getStoredUser,
+  clearStoredUser,
+  isUserOnboarded,
+  setUserOnboarded,
+} from '@/lib/api';
 
 export default function OnboardingPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
+  const [userId, setUserId] = useState<string | null>(null);
 
   // User state
   const [name, setName] = useState('');
@@ -25,23 +34,27 @@ export default function OnboardingPage() {
   const [selectedTemplate, setSelectedTemplate] = useState('github-todoist');
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const stored = localStorage.getItem('flowforage_user');
-      if (stored) {
-        try {
-          const parsed = JSON.parse(stored);
-          if (parsed.name) setName(parsed.name);
-        } catch (e) {
-          // ignore
-        }
-      }
+    const stored = getStoredUser();
+    if (!stored) {
+      clearStoredUser();
+      router.replace('/login');
+      return;
     }
+
+    if (isUserOnboarded(stored.id)) {
+      setUserOnboarded(stored.id);
+      router.replace('/dashboard');
+      return;
+    }
+
+    setUserId(stored.id);
+    if (stored.name) setName(stored.name);
 
     // Load available integrations
     integrationsApi.list().then((list) => {
       setIntegrations(list || []);
     }).catch(() => {});
-  }, []);
+  }, [router]);
 
   const handleConnectApp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,8 +84,8 @@ export default function OnboardingPage() {
   };
 
   const handleFinishOnboarding = async () => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('flowforage_onboarded', 'true');
+    if (userId) {
+      setUserOnboarded(userId);
     }
 
     // If starter template selected, create the starter workflow
@@ -126,20 +139,32 @@ export default function OnboardingPage() {
             </div>
           </div>
 
-          {/* Stepper Dots */}
-          <div className="flex items-center gap-2">
-            {[1, 2, 3, 4].map((s) => (
-              <div
-                key={s}
-                className={`w-2.5 h-2.5 rounded-full transition-colors ${
-                  s === step
-                    ? 'bg-brand-lime ring-2 ring-brand-lime/40'
-                    : s < step
-                    ? 'bg-brand-lime'
-                    : 'bg-[#4E4758]'
-                }`}
-              ></div>
-            ))}
+          {/* Stepper Dots + Sign Out */}
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              {[1, 2, 3, 4].map((s) => (
+                <div
+                  key={s}
+                  className={`w-2.5 h-2.5 rounded-full transition-colors ${
+                    s === step
+                      ? 'bg-brand-lime ring-2 ring-brand-lime/40'
+                      : s < step
+                      ? 'bg-brand-lime'
+                      : 'bg-[#4E4758]'
+                  }`}
+                ></div>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearStoredUser();
+                router.replace('/login');
+              }}
+              className="text-[11px] font-medium text-sidebar-text-muted hover:text-sidebar-text px-2 py-1 rounded border border-[#4E4758] transition-colors"
+            >
+              Sign out
+            </button>
           </div>
         </div>
 

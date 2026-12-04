@@ -2,23 +2,31 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import {
+  getStoredUser,
+  setStoredUser,
+  isUserOnboarded,
+  setUserOnboarded,
+} from '@/lib/api';
 
 export default function RootPage() {
   const router = useRouter();
 
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const storedUser = localStorage.getItem('flowforage_user');
-      const onboarded = localStorage.getItem('flowforage_onboarded');
+    const user = getStoredUser();
 
-      if (!storedUser) {
-        // Not logged in -> go to login
-        router.replace('/login');
-      } else if (!onboarded) {
+    if (!user) {
+      // Not logged in -> go to login
+      router.replace('/login');
+    } else {
+      // Sync session cookie
+      setStoredUser(user);
+      if (!isUserOnboarded(user.id)) {
         // Logged in but not onboarded -> go to onboarding
         router.replace('/onboarding');
       } else {
-        // Authenticated and onboarded -> go to dashboard
+        // Sync onboarding cookie and go to dashboard
+        setUserOnboarded(user.id);
         router.replace('/dashboard');
       }
     }

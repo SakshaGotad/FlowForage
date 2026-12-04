@@ -1,9 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { authApi, setStoredUser } from '@/lib/api';
+import {
+  authApi,
+  getStoredUser,
+  setStoredUser,
+  isUserOnboarded,
+} from '@/lib/api';
 
 export default function SignUpPage() {
   const router = useRouter();
@@ -13,6 +18,14 @@ export default function SignUpPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    const existing = getStoredUser();
+    if (existing) {
+      setStoredUser(existing);
+      router.replace(isUserOnboarded(existing.id) ? '/dashboard' : '/onboarding');
+    }
+  }, [router]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -21,7 +34,7 @@ export default function SignUpPage() {
     try {
       const res = await authApi.register({ name, email, password });
       setStoredUser(res.user);
-      router.push('/onboarding');
+      router.replace('/onboarding');
     } catch (err: any) {
       setError(err.message || 'Failed to create account.');
     } finally {
