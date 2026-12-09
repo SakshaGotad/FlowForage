@@ -15,6 +15,38 @@ interface WorkflowEditorClientProps {
   id: string;
 }
 
+interface SchemaProperty {
+  type?: string;
+  description?: string;
+  properties?: Record<string, SchemaProperty>;
+  enum?: string[];
+}
+
+interface AppOperation {
+  key: string;
+  name: string;
+  desc: string;
+  inputSchema?: {
+    type?: string;
+    properties?: Record<string, SchemaProperty>;
+    required?: string[];
+  };
+  outputSchema?: {
+    type?: string;
+    properties?: Record<string, SchemaProperty>;
+    required?: string[];
+  };
+}
+
+interface AppDefinition {
+  key: string;
+  name: string;
+  desc: string;
+  authType: string;
+  triggers: AppOperation[];
+  actions: AppOperation[];
+}
+
 interface CanvasNode {
   id: string;
   type: 'trigger' | 'action';
@@ -27,7 +59,7 @@ interface CanvasNode {
   inputMapping?: Record<string, any>;
 }
 
-const DEFAULT_APPS = [
+const DEFAULT_APPS: AppDefinition[] = [
   {
     key: 'github',
     name: 'GitHub',
@@ -147,7 +179,8 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
   const canvasRef = useRef<HTMLDivElement>(null);
 
   // App & Connection state
-  const [apps, setApps] = useState(DEFAULT_APPS);
+  const [apps, setApps] = useState<AppDefinition[]>(DEFAULT_APPS);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
   const [connections, setConnections] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'config' | 'test'>('config');
 
@@ -182,13 +215,39 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
         ]);
 
         if (backendApps && backendApps.length > 0) {
-          // Merge backend metadata with local definitions
-          setApps((prev) =>
-            prev.map((a) => {
-              const matched = backendApps.find((ba: any) => ba.key === a.key);
-              return matched ? { ...a, ...matched } : a;
+          // Load real triggers & actions (with inputSchema & outputSchema) for all apps
+          const enrichedApps = await Promise.all(
+            DEFAULT_APPS.map(async (localApp) => {
+              const matched = backendApps.find((ba: any) => ba.key === localApp.key);
+              const [triggersRes, actionsRes] = await Promise.all([
+                integrationsApi.getTriggers(localApp.key).catch(() => null),
+                integrationsApi.getActions(localApp.key).catch(() => null),
+              ]);
+
+              const mapOp = (op: any): AppOperation => ({
+                key: op.key,
+                name: op.displayName || op.name || op.key,
+                desc: op.description || op.desc || '',
+                inputSchema: op.inputSchema,
+                outputSchema: op.outputSchema,
+              });
+
+              return {
+                ...localApp,
+                name: matched?.displayName || localApp.name,
+                desc: matched?.description || localApp.desc,
+                triggers:
+                  Array.isArray(triggersRes) && triggersRes.length > 0
+                    ? triggersRes.map(mapOp)
+                    : localApp.triggers,
+                actions:
+                  Array.isArray(actionsRes) && actionsRes.length > 0
+                    ? actionsRes.map(mapOp)
+                    : localApp.actions,
+              };
             }),
           );
+          setApps(enrichedApps);
         }
         setConnections(backendConns || []);
 
@@ -291,6 +350,74 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
   // Selected node
   const activeNode = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
   const activeApp = apps.find((a) => a.key === activeNode?.provider) || apps[0];
+  const activeOps = activeNode?.type === 'trigger' ? activeApp?.triggers : activeApp?.actions;
+  const activeOperation = activeOps?.find((op) => op.key === activeNode?.operationKey) || activeOps?.[0];
+
+  const buildInitialMapping = (providerKey: string, op?: AppOperation): Record<string, any> => {
+    const props = op?.inputSchema?.properties;
+    if (!props) return {};
+    const initial: Record<string, any> = {};
+    for (const [key, prop] of Object.entries(props)) {
+      if (providerKey === 'slack' && key === 'channel') {
+        initial[key] = '#general';
+      } else if (prop.type === 'boolean') {
+        initial[key] = false;
+      } else {
+        initial[key] = '';
+      }
+    }
+    return initial;
+  };
+
+  // Extract available {{trigger.output.*}} and {{steps.<id>.output.*}} tokens from preceding nodes
+  const getAvailableTokens = () => {
+    const tokens: { sourceLabel: string; label: string; token: string }[] = [];
+    const activeIdx = nodes.findIndex((n) => n.id === activeNode?.id);
+    const precedingNodes = activeIdx > 0 ? nodes.slice(0, activeIdx) : [];
+
+    const extractProps = (
+      props: Record<string, SchemaProperty> | undefined,
+      prefix: string,
+      sourceLabel: string,
+    ) => {
+      if (!props) return;
+      for (const [key, prop] of Object.entries(props)) {
+        if (prop.type === 'object' && prop.properties) {
+          extractProps(prop.properties, `${prefix}.${key}`, sourceLabel);
+        } else {
+          tokens.push({
+            sourceLabel,
+            label: key,
+            token: `{{${prefix}.${key}}}`,
+          });
+        }
+      }
+    };
+
+    for (const node of precedingNodes) {
+      const app = apps.find((a) => a.key === node.provider);
+      const ops = node.type === 'trigger' ? app?.triggers : app?.actions;
+      const op = ops?.find((o) => o.key === node.operationKey) || ops?.[0];
+      const prefix = node.type === 'trigger' ? 'trigger.output' : `steps.${node.id}.output`;
+      const sourceLabel =
+        node.type === 'trigger'
+          ? `Trigger (${app?.name || node.provider})`
+          : `Step (${app?.name || node.provider})`;
+
+      if (op?.outputSchema?.properties) {
+        extractProps(op.outputSchema.properties, prefix, sourceLabel);
+      } else if (node.type === 'trigger' && node.provider === 'github') {
+        tokens.push(
+          { sourceLabel, label: 'issue.title', token: '{{trigger.output.issue.title}}' },
+          { sourceLabel, label: 'issue.number', token: '{{trigger.output.issue.number}}' },
+          { sourceLabel, label: 'issue.body', token: '{{trigger.output.issue.body}}' },
+          { sourceLabel, label: 'issue.html_url', token: '{{trigger.output.issue.html_url}}' },
+        );
+      }
+    }
+
+    return tokens;
+  };
 
   // Update selected node properties
   const updateActiveNode = (updates: Partial<CanvasNode>) => {
@@ -302,8 +429,14 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
 
   // Add an additional action step to build multi-app pipelines
   const handleAddStep = () => {
-    const actionNodes = nodes.filter((n) => n.type === 'action');
-    const newIndex = actionNodes.length + 1;
+    const usedProviders = new Set(nodes.map((n) => n.provider));
+    const nextApp =
+      apps.find((a) => a.actions.length > 0 && !usedProviders.has(a.key)) ||
+      apps.find((a) => a.key === 'slack') ||
+      apps.find((a) => a.actions.length > 0) ||
+      apps[0];
+
+    const defaultOp = nextApp.actions[0];
     const newStepId = `step_${Date.now()}`;
     const lastNode = nodes[nodes.length - 1];
 
@@ -312,18 +445,16 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
       type: 'action',
       x: lastNode ? lastNode.x : 320,
       y: lastNode ? lastNode.y + 190 : 440,
-      provider: 'slack',
-      operationKey: 'message.send',
-      operationName: 'Send Channel Message',
+      provider: nextApp.key,
+      operationKey: defaultOp?.key || 'action',
+      operationName: defaultOp?.name || 'Action',
       connectionId: '',
-      inputMapping: {
-        channel: '#general',
-        message: 'Notification from workflow',
-      },
+      inputMapping: buildInitialMapping(nextApp.key, defaultOp),
     };
 
     setNodes((prev) => [...prev, newNode]);
     setSelectedNodeId(newStepId);
+    setFocusedField(null);
     setSaveStatus('unsaved');
   };
 
@@ -581,9 +712,16 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
               setSelectedNodeId(null);
             }
           }}
-          className="flex-1 relative bg-[radial-gradient(#D3D3C2_1px,transparent_1px)] [background-size:16px_16px] overflow-hidden"
+          className="flex-1 relative bg-[radial-gradient(#D3D3C2_1px,transparent_1px)] [background-size:16px_16px] overflow-auto"
           style={{ transform: `scale(${zoom})`, transformOrigin: '0 0' }}
         >
+          <div
+            className="relative"
+            style={{
+              minWidth: '100%',
+              minHeight: `${Math.max(800, (nodes[nodes.length - 1]?.y || 400) + 260)}px`,
+            }}
+          >
           {/* Floating Canvas Action to Add More Steps */}
           <div className="absolute top-6 left-6 z-20 flex items-center gap-2">
             <button
@@ -715,6 +853,26 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
               </div>
             );
           })}
+
+          {/* Zapier-style "+ Add Step" button right below the last node */}
+          {nodes.length > 0 && (
+            <button
+              type="button"
+              onClick={handleAddStep}
+              style={{
+                left: `${(nodes[nodes.length - 1]?.x || 320) + 144}px`,
+                top: `${(nodes[nodes.length - 1]?.y || 280) + 148}px`,
+                transform: 'translateX(-50%)',
+              }}
+              className="absolute z-10 h-9 px-4 rounded-full bg-surface-card border border-border-subtle hover:border-brand-lime hover:bg-brand-lime-soft/50 text-text-primary text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <span className="material-symbols-outlined text-[16px] text-brand-lime-hover">
+                add
+              </span>
+              <span>Add Step</span>
+            </button>
+          )}
+          </div>
         </div>
 
         {/* Zoom Controls (Bottom Left of Canvas) */}
@@ -788,38 +946,51 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                     1. Select Application
                   </label>
                   <div className="grid grid-cols-2 gap-2">
-                    {apps.map((app) => (
-                      <button
-                        key={app.key}
-                        type="button"
-                        onClick={() => {
-                          const ops = activeNode.type === 'trigger' ? app.triggers : app.actions;
-                          const defaultOp = ops?.[0] || { key: 'action', name: 'Default Operation' };
-                          updateActiveNode({
-                            provider: app.key,
-                            operationKey: defaultOp.key,
-                            operationName: defaultOp.name,
-                          });
-                        }}
-                        className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
-                          activeNode.provider === app.key
-                            ? 'border-brand-lime bg-brand-lime-soft/40 shadow-xs'
-                            : 'border-border-subtle bg-surface-subtle/20 hover:border-text-secondary'
-                        }`}
-                      >
-                        <div className="w-7 h-7 rounded-lg bg-surface-card border border-border-subtle flex items-center justify-center font-bold text-[11px] uppercase shrink-0">
-                          {app.key.slice(0, 2)}
-                        </div>
-                        <div className="flex flex-col min-w-0">
-                          <span className="font-semibold text-xs text-text-primary truncate">
-                            {app.name}
-                          </span>
-                          <span className="text-[10px] text-text-secondary truncate font-mono">
-                            {app.authType}
-                          </span>
-                        </div>
-                      </button>
-                    ))}
+                    {apps.map((app) => {
+                      const ops = activeNode.type === 'trigger' ? app.triggers : app.actions;
+                      const isDisabled = ops.length === 0;
+                      return (
+                        <button
+                          key={app.key}
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={() => {
+                            const defaultOp = ops[0];
+                            if (!defaultOp) return;
+                            setFocusedField(null);
+                            updateActiveNode({
+                              provider: app.key,
+                              operationKey: defaultOp.key,
+                              operationName: defaultOp.name,
+                              connectionId: '',
+                              inputMapping:
+                                activeNode.type === 'action'
+                                  ? buildInitialMapping(app.key, defaultOp)
+                                  : undefined,
+                            });
+                          }}
+                          className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                            isDisabled
+                              ? 'opacity-45 cursor-not-allowed border-border-subtle bg-surface-subtle/10'
+                              : activeNode.provider === app.key
+                              ? 'border-brand-lime bg-brand-lime-soft/40 shadow-xs'
+                              : 'border-border-subtle bg-surface-subtle/20 hover:border-text-secondary'
+                          }`}
+                        >
+                          <div className="w-7 h-7 rounded-lg bg-surface-card border border-border-subtle flex items-center justify-center font-bold text-[11px] uppercase shrink-0">
+                            {app.key.slice(0, 2)}
+                          </div>
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-semibold text-xs text-text-primary truncate">
+                              {app.name}
+                            </span>
+                            <span className="text-[10px] text-text-secondary truncate font-mono">
+                              {isDisabled ? 'Actions only' : app.authType}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -837,7 +1008,17 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                       {((activeNode.type === 'trigger' ? activeApp.triggers : activeApp.actions) || []).map((op) => (
                         <div
                           key={op.key}
-                          onClick={() => updateActiveNode({ operationKey: op.key, operationName: op.name })}
+                          onClick={() => {
+                            setFocusedField(null);
+                            updateActiveNode({
+                              operationKey: op.key,
+                              operationName: op.name,
+                              inputMapping:
+                                activeNode.type === 'action'
+                                  ? buildInitialMapping(activeApp.key, op)
+                                  : undefined,
+                            });
+                          }}
                           className={`p-2.5 rounded-lg border cursor-pointer text-left transition-all ${
                             activeNode.operationKey === op.key
                               ? 'border-brand-lime bg-brand-lime-soft/30'
@@ -887,80 +1068,133 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                   </select>
                 </div>
 
-                {/* 4. Action Field Mapping (if Action step) */}
-                {activeNode.type === 'action' && (
-                  <div className="pt-3 border-t border-border-subtle/50 flex flex-col gap-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-text-primary">
-                        4. Field Mapping
-                      </span>
-                      <span className="text-[10px] text-text-muted font-mono">
-                        Supports Tokens
-                      </span>
-                    </div>
+                {/* 4. Dynamic Schema-Driven Field Mapping (if Action step) */}
+                {activeNode.type === 'action' && (() => {
+                  const schemaProps = activeOperation?.inputSchema?.properties;
+                  const requiredFields = new Set(activeOperation?.inputSchema?.required || []);
+                  const fieldEntries: [string, SchemaProperty][] = schemaProps
+                    ? Object.entries(schemaProps)
+                    : [
+                        ['content', { type: 'string', description: 'Primary title or content' }],
+                        ['description', { type: 'string', description: 'Body or description' }],
+                      ];
+                  const availableTokens = getAvailableTokens();
+                  const targetField = focusedField && fieldEntries.some(([k]) => k === focusedField)
+                    ? focusedField
+                    : fieldEntries[0]?.[0] || 'content';
 
-                    {/* Field 1: Task Title / Content */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-semibold text-text-secondary">
-                          Title / Primary Content
-                        </label>
-                        <div className="flex gap-1">
-                          <button
-                            type="button"
-                            onClick={() => insertToken('content', '{{trigger.output.issue.title}}')}
-                            className="px-1.5 py-0.5 rounded bg-brand-lime-soft text-[10px] font-mono text-status-success font-semibold hover:bg-brand-lime hover:text-sidebar-bg"
-                          >
-                            + title
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => insertToken('content', '#{{trigger.output.issue.number}}')}
-                            className="px-1.5 py-0.5 rounded bg-brand-lime-soft text-[10px] font-mono text-status-success font-semibold hover:bg-brand-lime hover:text-sidebar-bg"
-                          >
-                            + num
-                          </button>
+                  return (
+                    <div className="pt-3 border-t border-border-subtle/50 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-text-primary">
+                          4. Field Mapping ({activeApp.name})
+                        </span>
+                        <span className="text-[10px] text-text-muted font-mono">
+                          Supports Tokens
+                        </span>
+                      </div>
+
+                      {fieldEntries.map(([fieldKey, prop]) => {
+                        const isRequired = requiredFields.has(fieldKey);
+                        const isLongText = ['description', 'body', 'text', 'content', 'message'].includes(fieldKey);
+                        const val = activeNode.inputMapping?.[fieldKey] ?? '';
+
+                        return (
+                          <div key={fieldKey}>
+                            <div className="flex items-center justify-between mb-1">
+                              <label className="text-[11px] font-semibold text-text-secondary flex items-center gap-1">
+                                <span className="font-mono">{fieldKey}</span>
+                                {isRequired && <span className="text-status-error">*</span>}
+                              </label>
+                              {focusedField === fieldKey && (
+                                <span className="text-[9px] font-mono text-status-success">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+
+                            {prop.type === 'boolean' ? (
+                              <label className="flex items-center gap-2 text-xs text-text-primary cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(val)}
+                                  onChange={(e) =>
+                                    updateActiveNode({
+                                      inputMapping: {
+                                        ...(activeNode.inputMapping || {}),
+                                        [fieldKey]: e.target.checked,
+                                      },
+                                    })
+                                  }
+                                />
+                                <span>{prop.description || fieldKey}</span>
+                              </label>
+                            ) : isLongText ? (
+                              <textarea
+                                rows={2}
+                                value={String(val)}
+                                placeholder={prop.description || `Enter ${fieldKey}...`}
+                                onFocus={() => setFocusedField(fieldKey)}
+                                onChange={(e) =>
+                                  updateActiveNode({
+                                    inputMapping: {
+                                      ...(activeNode.inputMapping || {}),
+                                      [fieldKey]: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="w-full p-2 rounded-lg bg-surface-subtle/30 border border-border-subtle font-mono text-xs text-text-primary focus:outline-none focus:border-brand-lime"
+                              />
+                            ) : (
+                              <input
+                                type={prop.type === 'number' ? 'number' : 'text'}
+                                value={String(val)}
+                                placeholder={prop.description || `Enter ${fieldKey}...`}
+                                onFocus={() => setFocusedField(fieldKey)}
+                                onChange={(e) =>
+                                  updateActiveNode({
+                                    inputMapping: {
+                                      ...(activeNode.inputMapping || {}),
+                                      [fieldKey]: e.target.value,
+                                    },
+                                  })
+                                }
+                                className="w-full h-8 px-2.5 rounded-lg bg-surface-subtle/30 border border-border-subtle font-mono text-xs text-text-primary focus:outline-none focus:border-brand-lime"
+                              />
+                            )}
+                            {prop.description && prop.type !== 'boolean' && (
+                              <p className="text-[10px] text-text-muted mt-0.5 leading-tight">
+                                {prop.description}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+
+                      {/* Clickable Data Tokens from Trigger & Previous Steps */}
+                      {availableTokens.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-surface-subtle/40 border border-border-subtle">
+                          <div className="text-[10px] font-semibold text-text-secondary mb-1.5 flex items-center justify-between">
+                            <span>Insert Data into <code className="font-mono text-text-primary">{targetField}</code></span>
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {availableTokens.map((t, idx) => (
+                              <button
+                                key={`${t.token}-${idx}`}
+                                type="button"
+                                title={`${t.sourceLabel}: ${t.token}`}
+                                onClick={() => insertToken(targetField, t.token)}
+                                className="px-1.5 py-0.5 rounded bg-brand-lime-soft text-[10px] font-mono text-status-success font-semibold hover:bg-brand-lime hover:text-sidebar-bg transition-colors"
+                              >
+                                + {t.sourceLabel.split(' ')[0].toLowerCase()}.{t.label}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={activeNode.inputMapping?.content || ''}
-                        onChange={(e) =>
-                          updateActiveNode({
-                            inputMapping: { ...(activeNode.inputMapping || {}), content: e.target.value },
-                          })
-                        }
-                        className="w-full h-8 px-2.5 rounded-lg bg-surface-subtle/30 border border-border-subtle font-mono text-xs text-text-primary focus:outline-none"
-                      />
+                      )}
                     </div>
-
-                    {/* Field 2: Description */}
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-semibold text-text-secondary">
-                          Body / Description
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => insertToken('description', '{{trigger.output.issue.body}}')}
-                          className="px-1.5 py-0.5 rounded bg-brand-lime-soft text-[10px] font-mono text-status-success font-semibold hover:bg-brand-lime hover:text-sidebar-bg"
-                        >
-                          + issue.body
-                        </button>
-                      </div>
-                      <textarea
-                        rows={2}
-                        value={activeNode.inputMapping?.description || ''}
-                        onChange={(e) =>
-                          updateActiveNode({
-                            inputMapping: { ...(activeNode.inputMapping || {}), description: e.target.value },
-                          })
-                        }
-                        className="w-full p-2 rounded-lg bg-surface-subtle/30 border border-border-subtle font-mono text-xs text-text-primary focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
               </>
             ) : (
               /* Test Panel Tab */

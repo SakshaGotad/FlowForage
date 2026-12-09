@@ -183,16 +183,20 @@ export default function WorkflowsPage() {
                         </td>
 
                         <td className="py-4 px-6">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center flex-wrap gap-1.5">
                             <span className="px-2.5 py-1 rounded bg-surface-subtle text-xs font-mono font-medium capitalize">
                               {trigger.provider || 'trigger'}.{trigger.operationKey || 'event'}
                             </span>
-                            <span className="material-symbols-outlined text-text-muted text-[16px]">
-                              arrow_forward
-                            </span>
-                            <span className="px-2.5 py-1 rounded bg-surface-subtle text-xs font-mono font-medium capitalize">
-                              {steps[0]?.provider || 'action'}.{steps[0]?.operationKey || 'step'}
-                            </span>
+                            {steps.map((step: any, idx: number) => (
+                              <React.Fragment key={step.id || idx}>
+                                <span className="material-symbols-outlined text-text-muted text-[16px]">
+                                  arrow_forward
+                                </span>
+                                <span className="px-2.5 py-1 rounded bg-surface-subtle text-xs font-mono font-medium capitalize">
+                                  {step.provider || 'action'}.{step.operationKey || 'step'}
+                                </span>
+                              </React.Fragment>
+                            ))}
                           </div>
                         </td>
 
