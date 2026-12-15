@@ -38,7 +38,7 @@ function validateProductionEnv(): void {
 }
 
 function getAllowedCorsOrigins(): string[] {
-  const origins = new Set<string>(['https://app.saksha.me']);
+  const origins = new Set<string>(['https://flowforage.saksha.me']);
 
   if (process.env.FRONTEND_URL) {
     origins.add(process.env.FRONTEND_URL);
