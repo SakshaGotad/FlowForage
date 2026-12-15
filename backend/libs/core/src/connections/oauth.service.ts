@@ -29,7 +29,8 @@ export class OAuthService {
       : config.scopes;
 
     if (scopes.length > 0) {
-      url.searchParams.set('scope', scopes.join(' '));
+      const separator = config.authorizationUrl.includes('todoist.com') ? ',' : ' ';
+      url.searchParams.set('scope', scopes.join(separator));
     }
 
     if (options.additionalParams) {

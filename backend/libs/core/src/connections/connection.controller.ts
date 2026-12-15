@@ -186,6 +186,8 @@ export class ConnectionController {
       },
     );
 
+    this.logger.log(`Initiating ${providerKey} OAuth with redirect_uri=${redirectUri}`);
+
     // Redirect directly to the provider unless explicitly set to false
     if (redirectMode !== 'false') {
       return res.redirect(authorizationUrl);
@@ -281,6 +283,29 @@ export class ConnectionController {
         }
       } catch (err) {
         this.logger.warn(`Failed to fetch GitHub user profile: ${err.message}`);
+      }
+    } else if (providerKey === 'todoist' && accessToken) {
+      try {
+        const todoistRes = await fetch('https://api.todoist.com/sync/v9/sync', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            sync_token: '*',
+            resource_types: '["user"]',
+          }).toString(),
+        });
+        if (todoistRes.ok) {
+          const todoistData = await todoistRes.json();
+          if (todoistData?.user) {
+            externalAccountId = String(todoistData.user.id || externalAccountId);
+            externalDisplayName = todoistData.user.email || todoistData.user.full_name;
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Failed to fetch Todoist user profile: ${err.message}`);
       }
     }
 
