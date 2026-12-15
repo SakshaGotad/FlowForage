@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ForbiddenException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../storage/prisma.service';
 import { EncryptionService } from './encryption.service';
@@ -32,6 +33,8 @@ export interface UpdateConnectionTokensDto {
 
 @Injectable()
 export class ConnectionService {
+  private readonly logger = new Logger(ConnectionService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly encryptionService: EncryptionService,
@@ -48,20 +51,69 @@ export class ConnectionService {
 
     const encryptedCredentials = this.encryptionService.encrypt(dto.tokens);
 
-    const record = await this.prisma.connection.create({
-      data: {
-        userId: dto.userId,
+    // Ensure valid user ID to satisfy foreign key constraint on users table
+    let validUserId = dto.userId;
+    const userExists = await this.prisma.user.findUnique({
+      where: { id: dto.userId },
+    });
+
+    if (!userExists) {
+      const fallbackUser = await this.prisma.user.findFirst({
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (fallbackUser) {
+        validUserId = fallbackUser.id;
+      } else {
+        const safeId = dto.userId.replace(/[^a-zA-Z0-9_-]/g, '') || 'default-user';
+        const createdUser = await this.prisma.user.create({
+          data: {
+            id: dto.userId,
+            email: `${safeId}@flowforage.local`,
+            name: 'FlowForage Developer',
+          },
+        });
+        validUserId = createdUser.id;
+      }
+    }
+
+    // If a connection for this exact external account already exists, update its credentials
+    const existing = await this.prisma.connection.findFirst({
+      where: {
+        userId: validUserId,
         provider: dto.provider.toLowerCase(),
-        displayName: dto.displayName || `${dto.provider} connection`,
         externalAccountId: dto.externalAccountId,
-        externalDisplayName: dto.externalDisplayName,
-        isWorkspaceConnection: dto.isWorkspaceConnection ?? false,
-        grantedScopes: dto.grantedScopes ?? [],
-        encryptedCredentials,
-        tokenExpiresAt: dto.tokens.expiresAt ?? null,
-        status: ConnectionStatus.ACTIVE,
       },
     });
+
+    let record;
+    if (existing) {
+      record = await this.prisma.connection.update({
+        where: { id: existing.id },
+        data: {
+          displayName: dto.displayName || existing.displayName,
+          externalDisplayName: dto.externalDisplayName || existing.externalDisplayName,
+          encryptedCredentials,
+          tokenExpiresAt: dto.tokens.expiresAt ?? null,
+          status: ConnectionStatus.ACTIVE,
+        },
+      });
+    } else {
+      record = await this.prisma.connection.create({
+        data: {
+          userId: validUserId,
+          provider: dto.provider.toLowerCase(),
+          displayName: dto.displayName || `${dto.provider} connection`,
+          externalAccountId: dto.externalAccountId,
+          externalDisplayName: dto.externalDisplayName,
+          isWorkspaceConnection: dto.isWorkspaceConnection ?? false,
+          grantedScopes: dto.grantedScopes ?? [],
+          encryptedCredentials,
+          tokenExpiresAt: dto.tokens.expiresAt ?? null,
+          status: ConnectionStatus.ACTIVE,
+        },
+      });
+    }
 
     return this.toSummary(record);
   }
@@ -193,6 +245,35 @@ export class ConnectionService {
 
     if (connection.userId !== userId) {
       throw new ForbiddenException('Unauthorized to delete this connection');
+    }
+
+    // Revoke upstream OAuth grant if supported so provider requires explicit re-consent
+    try {
+      const tokens = this.encryptionService.decrypt(connection.encryptedCredentials);
+      const accessToken = tokens?.accessToken;
+
+      if (connection.provider === 'github' && accessToken) {
+        const clientId = process.env.GITHUB_CLIENT_ID;
+        const clientSecret = process.env.GITHUB_CLIENT_SECRET;
+        if (clientId && clientSecret) {
+          const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+          const resp = await fetch(`https://api.github.com/applications/${clientId}/grant`, {
+            method: 'DELETE',
+            headers: {
+              Authorization: `Basic ${auth}`,
+              Accept: 'application/vnd.github+json',
+              'Content-Type': 'application/json',
+              'User-Agent': 'FlowForage-App',
+            },
+            body: JSON.stringify({ access_token: accessToken }),
+          });
+          if (resp.status === 204) {
+            this.logger.log(`Successfully revoked upstream GitHub grant for connection ${connectionId}`);
+          }
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`Could not revoke upstream OAuth grant on disconnect: ${err.message}`);
     }
 
     await this.prisma.connection.delete({

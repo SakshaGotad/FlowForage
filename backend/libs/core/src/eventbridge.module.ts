@@ -11,6 +11,8 @@ import { AuthModule } from './auth/auth.module';
 import { RegistryModule } from './registry/registry.module';
 import { ProvidersModule } from './providers/providers.module';
 import { IngestionModule } from './ingestion/ingestion.module';
+import { RunsModule } from './runs/runs.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { createWorker } from './queue/worker';
 import { ExecutorService } from './executor/executor.service';
 import { WorkflowRunRepository } from './storage/workflow-run.repository';
@@ -28,6 +30,8 @@ import { ScheduleModule } from '@nestjs/schedule';
     RegistryModule,
     ProvidersModule,
     IngestionModule,
+    RunsModule,
+    AnalyticsModule,
     ScheduleModule.forRoot(),
   ],
   providers: [CoreService, WorkflowService],
@@ -42,6 +46,8 @@ import { ScheduleModule } from '@nestjs/schedule';
     RegistryModule,
     ProvidersModule,
     IngestionModule,
+    RunsModule,
+    AnalyticsModule,
   ],
 })
 export class FlowForageModule implements OnModuleInit {

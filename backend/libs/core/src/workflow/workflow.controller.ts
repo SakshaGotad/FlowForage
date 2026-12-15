@@ -14,6 +14,7 @@ import {
   WorkflowService,
   CreateWorkflowDto,
   UpdateWorkflowDto,
+  TestStepDto,
 } from './workflow.service';
 import { WorkflowStatus } from '../common/interfaces';
 
@@ -32,6 +33,25 @@ export class WorkflowController {
       );
     }
     return userId;
+  }
+
+  @Post('test-step')
+  async testStep(
+    @Headers() headers: Record<string, any>,
+    @Body() body: TestStepDto & { userId?: string },
+  ) {
+    const userId = this.getUserId(headers, body);
+    return this.workflowService.testStep(userId, body);
+  }
+
+  @Post(':id/test')
+  async testWorkflow(
+    @Headers() headers: Record<string, any>,
+    @Param('id') id: string,
+    @Body() body?: { payload?: any; userId?: string },
+  ) {
+    const userId = this.getUserId(headers, body);
+    return this.workflowService.testWorkflow(id, userId, body?.payload);
   }
 
   @Post()

@@ -1,28 +1,25 @@
 import { Injectable } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import IORedis from 'ioredis';
 import { WorkflowJobData } from '../common/workflow-job.interface';
+
 @Injectable()
 export class QueueService {
   private queue: Queue;
 
   constructor() {
-     if (!process.env.REDIS_URL) {
-      throw new Error('REDIS_URL is not defined');
-    }
+    const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
 
     this.queue = new Queue('eventbridge-workflow', {
       connection: {
-        url: process.env.REDIS_URL!,
+        url: redisUrl,
       },
     });
-
   }
-   async addWorkflowJob(
+
+  async addWorkflowJob(
     data: WorkflowJobData,
     options?: { delay?: number },
   ) {
     return this.queue.add('run-workflow', data, options);
   }
 }
-
