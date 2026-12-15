@@ -427,8 +427,8 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
     setSaveStatus('unsaved');
   };
 
-  // Add an additional action step to build multi-app pipelines
-  const handleAddStep = () => {
+  // Add or insert an action step anywhere in the pipeline
+  const handleAddStep = (insertAtIndex?: number) => {
     const usedProviders = new Set(nodes.map((n) => n.provider));
     const nextApp =
       apps.find((a) => a.actions.length > 0 && !usedProviders.has(a.key)) ||
@@ -438,13 +438,21 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
 
     const defaultOp = nextApp.actions[0];
     const newStepId = `step_${Date.now()}`;
-    const lastNode = nodes[nodes.length - 1];
+
+    const targetIndex =
+      typeof insertAtIndex === 'number' && insertAtIndex > 0 && insertAtIndex <= nodes.length
+        ? insertAtIndex
+        : nodes.length;
+
+    const prevNode = nodes[targetIndex - 1];
+    const newX = prevNode ? prevNode.x : 320;
+    const newY = prevNode ? prevNode.y + 190 : 440;
 
     const newNode: CanvasNode = {
       id: newStepId,
       type: 'action',
-      x: lastNode ? lastNode.x : 320,
-      y: lastNode ? lastNode.y + 190 : 440,
+      x: newX,
+      y: newY,
       provider: nextApp.key,
       operationKey: defaultOp?.key || 'action',
       operationName: defaultOp?.name || 'Action',
@@ -452,21 +460,36 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
       inputMapping: buildInitialMapping(nextApp.key, defaultOp),
     };
 
-    setNodes((prev) => [...prev, newNode]);
+    setNodes((prev) => {
+      const before = prev.slice(0, targetIndex);
+      const after = prev.slice(targetIndex).map((n) => ({
+        ...n,
+        y: n.y + 190,
+      }));
+      return [...before, newNode, ...after];
+    });
     setSelectedNodeId(newStepId);
     setFocusedField(null);
     setSaveStatus('unsaved');
   };
 
-  // Remove an action step
+  // Remove an action step and compact downstream node positions
   const handleDeleteStep = (nodeId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     if (nodes.filter((n) => n.type === 'action').length <= 1) {
       alert('A workflow must have at least one action step.');
       return;
     }
-    setNodes((prev) => prev.filter((n) => n.id !== nodeId));
-    setSelectedNodeId('trigger');
+    setNodes((prev) => {
+      const idx = prev.findIndex((n) => n.id === nodeId);
+      if (idx === -1) return prev;
+      return prev
+        .filter((n) => n.id !== nodeId)
+        .map((n, newIdx) => (newIdx >= idx ? { ...n, y: Math.max(80, n.y - 190) } : n));
+    });
+    if (selectedNodeId === nodeId) {
+      setSelectedNodeId('trigger');
+    }
     setSaveStatus('unsaved');
   };
 
@@ -726,7 +749,7 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
           <div className="absolute top-6 left-6 z-20 flex items-center gap-2">
             <button
               type="button"
-              onClick={handleAddStep}
+              onClick={() => handleAddStep()}
               className="h-9 px-3.5 rounded-xl bg-surface-card border border-border-subtle hover:border-brand-lime text-text-primary text-xs font-semibold flex items-center gap-2 shadow-sm transition-all hover:bg-brand-lime-soft/40"
             >
               <span className="material-symbols-outlined text-[18px] text-brand-lime-hover">add_circle</span>
@@ -772,6 +795,32 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
             })}
           </svg>
 
+          {/* Insert-Between "+" Buttons on Every Connector */}
+          {nodes.slice(0, -1).map((fromNode, i) => {
+            const toNode = nodes[i + 1];
+            const midX = (fromNode.x + toNode.x) / 2 + 144;
+            const midY = (fromNode.y + 115 + toNode.y) / 2;
+            return (
+              <button
+                key={`insert-between-${fromNode.id}-${toNode.id}`}
+                type="button"
+                title="Insert action step here"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleAddStep(i + 1);
+                }}
+                style={{
+                  left: `${midX}px`,
+                  top: `${midY}px`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                className="absolute z-15 w-7 h-7 rounded-full bg-surface-card border border-border-subtle hover:border-brand-lime hover:bg-brand-lime text-text-secondary hover:text-sidebar-bg flex items-center justify-center shadow-sm transition-all"
+              >
+                <span className="material-symbols-outlined text-[16px]">add</span>
+              </button>
+            );
+          })}
+
           {/* Render All Draggable Canvas Nodes */}
           {nodes.map((node, nodeIdx) => {
             const isSelected = selectedNodeId === node.id;
@@ -810,8 +859,9 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
                     {node.type === 'action' && nodes.filter((n) => n.type === 'action').length > 1 && (
                       <button
                         type="button"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => handleDeleteStep(node.id, e)}
-                        className="p-1 rounded text-text-muted hover:text-status-error transition-colors cursor-pointer"
+                        className="p-1 rounded text-text-muted hover:text-status-error hover:bg-status-error-bg/50 transition-colors cursor-pointer"
                         title="Delete this step"
                       >
                         <span className="material-symbols-outlined text-[15px]">delete</span>
@@ -858,7 +908,7 @@ export default function WorkflowEditorClient({ id }: WorkflowEditorClientProps) 
           {nodes.length > 0 && (
             <button
               type="button"
-              onClick={handleAddStep}
+              onClick={() => handleAddStep()}
               style={{
                 left: `${(nodes[nodes.length - 1]?.x || 320) + 144}px`,
                 top: `${(nodes[nodes.length - 1]?.y || 280) + 148}px`,
