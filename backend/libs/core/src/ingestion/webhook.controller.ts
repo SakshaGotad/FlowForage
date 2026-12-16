@@ -7,6 +7,7 @@ import {
   Req,
   NotFoundException,
   UnauthorizedException,
+  InternalServerErrorException,
   Logger,
 } from '@nestjs/common';
 import { Request } from 'express';
@@ -58,7 +59,13 @@ export class WebhookController {
         Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
 
       const secretEnvKey = `${providerKey.toUpperCase()}_WEBHOOK_SECRET`;
-      const secret = process.env[secretEnvKey] || 'flowforage-webhook-secret';
+      const secret = process.env[secretEnvKey];
+      if (!secret) {
+        this.logger.error(`Webhook secret ${secretEnvKey} is not configured`);
+        throw new InternalServerErrorException(
+          `Webhook verification secret ${secretEnvKey} is not configured`,
+        );
+      }
 
       const isValid = webhookProvider.verifyWebhookSignature(headers, rawBody, secret);
       if (!isValid) {
